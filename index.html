@@ -1,0 +1,1270 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mastery Map — Карта освоения навыков</title>
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<style>
+  :root {
+    --bg: #0f1117;
+    --surface: #1a1d2e;
+    --surface2: #242840;
+    --border: #2e3250;
+    --text: #e8eaf6;
+    --text-dim: #7986cb;
+    --text-muted: #4a5080;
+    --accent: #7c4dff;
+    --accent2: #00e5ff;
+
+    --m0: #3a3f5c;   /* not started */
+    --m1: #1565c0;   /* introduced */
+    --m2: #f9a825;   /* developing */
+    --m3: #e65100;   /* proficient */
+    --m4: #2e7d32;   /* mastered */
+
+    --m0t: #90a4ae;
+    --m1t: #64b5f6;
+    --m2t: #fff176;
+    --m3t: #ffb74d;
+    --m4t: #81c784;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* ── Header ── */
+  .header {
+    background: linear-gradient(135deg, #1a1d2e 0%, #1e2040 100%);
+    border-bottom: 1px solid var(--border);
+    padding: 16px 24px;
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    flex-wrap: wrap;
+  }
+  .student-avatar {
+    width: 52px; height: 52px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    display: flex; align-items: center; justify-content: center;
+    font-size: 22px; font-weight: 700;
+    flex-shrink: 0;
+  }
+  .student-info h1 { font-size: 18px; font-weight: 700; }
+  .student-info p { font-size: 13px; color: var(--text-dim); margin-top: 2px; }
+
+  .header-stats {
+    display: flex; gap: 16px; margin-left: auto; flex-wrap: wrap;
+  }
+  .stat-pill {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 6px 14px;
+    font-size: 13px;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .stat-pill .dot {
+    width: 8px; height: 8px; border-radius: 50%;
+  }
+
+  /* ── Overall progress bar ── */
+  .progress-bar-wrap {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 24px;
+    display: flex; align-items: center; gap: 16px;
+  }
+  .progress-label { font-size: 12px; color: var(--text-dim); white-space: nowrap; }
+  .progress-track {
+    flex: 1; height: 6px;
+    background: var(--border);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    border-radius: 3px;
+    background: linear-gradient(90deg, var(--accent), var(--accent2));
+    transition: width 1.2s cubic-bezier(.4,0,.2,1);
+  }
+  .progress-pct { font-size: 13px; font-weight: 700; color: var(--accent2); white-space: nowrap; }
+
+  /* ── Tabs ── */
+  .tabs {
+    display: flex; gap: 0;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 0 24px;
+  }
+  .tab {
+    padding: 12px 20px;
+    font-size: 13px; font-weight: 600;
+    color: var(--text-muted);
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    transition: all .2s;
+    user-select: none;
+  }
+  .tab:hover { color: var(--text-dim); }
+  .tab.active { color: var(--accent2); border-bottom-color: var(--accent2); }
+
+  /* ── Legend ── */
+  .legend {
+    display: flex; gap: 12px; align-items: center;
+    padding: 10px 24px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  .legend-item {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 12px; color: var(--text-dim);
+    cursor: pointer;
+    padding: 3px 8px;
+    border-radius: 12px;
+    border: 1px solid transparent;
+    transition: all .2s;
+  }
+  .legend-item:hover { border-color: var(--border); }
+  .legend-item.active { border-color: var(--border); background: var(--surface2); }
+  .legend-dot { width: 10px; height: 10px; border-radius: 50%; }
+  .legend-label { font-size: 11px; }
+  .legend-sep { width: 1px; height: 16px; background: var(--border); }
+
+  /* ── Main layout ── */
+  .main {
+    display: flex;
+    height: calc(100vh - 170px);
+    overflow: hidden;
+  }
+
+  /* ── Tree / Map canvas ── */
+  #viz-panel {
+    flex: 1;
+    overflow: hidden;
+    position: relative;
+  }
+
+  #tree-svg, #map-canvas {
+    width: 100%; height: 100%;
+  }
+
+  .tree-node circle {
+    cursor: pointer;
+    transition: r .2s, filter .2s;
+  }
+  .tree-node circle:hover { filter: brightness(1.3); }
+  .tree-node text {
+    font-size: 11px;
+    fill: var(--text);
+    pointer-events: none;
+    user-select: none;
+  }
+
+  .link {
+    fill: none;
+    stroke: var(--border);
+    stroke-width: 1.5px;
+    opacity: .6;
+  }
+
+  /* ── Detail panel ── */
+  .detail-panel {
+    width: 300px;
+    background: var(--surface);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .detail-empty {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    font-size: 13px;
+    gap: 8px;
+    padding: 24px;
+    text-align: center;
+  }
+  .detail-empty svg { opacity: .3; }
+
+  .detail-content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 20px;
+    display: none;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .detail-content.visible { display: flex; }
+
+  .detail-header { display: flex; align-items: flex-start; gap: 12px; }
+  .detail-icon {
+    width: 40px; height: 40px; border-radius: 10px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 18px; flex-shrink: 0;
+  }
+  .detail-title { font-size: 15px; font-weight: 700; line-height: 1.3; }
+  .detail-subject { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
+
+  .mastery-badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 12px;
+    font-size: 12px; font-weight: 600;
+    width: fit-content;
+  }
+
+  .mastery-bar-wrap {
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .mastery-bar-label {
+    display: flex; justify-content: space-between;
+    font-size: 12px; color: var(--text-dim);
+  }
+  .mastery-bar-track {
+    height: 8px; background: var(--border); border-radius: 4px; overflow: hidden;
+  }
+  .mastery-bar-fill { height: 100%; border-radius: 4px; transition: width .8s; }
+
+  .detail-section { display: flex; flex-direction: column; gap: 8px; }
+  .detail-section-title { font-size: 11px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: .08em; }
+
+  .skill-tag {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 3px 8px; border-radius: 8px;
+    font-size: 11px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+    margin: 2px;
+  }
+  .skill-tag .dot { width: 6px; height: 6px; border-radius: 50%; }
+
+  .activity-item {
+    display: flex; gap: 10px; align-items: flex-start;
+    font-size: 12px;
+  }
+  .activity-date { color: var(--text-muted); white-space: nowrap; margin-top: 1px; }
+  .activity-text { color: var(--text-dim); line-height: 1.4; }
+
+  .next-steps { display: flex; flex-direction: column; gap: 6px; }
+  .next-step {
+    display: flex; gap: 8px;
+    font-size: 12px; color: var(--text-dim);
+    padding: 8px 10px;
+    background: var(--surface2);
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    line-height: 1.4;
+  }
+  .next-step-icon { flex-shrink: 0; margin-top: 1px; }
+
+  /* ── Map view ── */
+  #map-view { display: none; width: 100%; height: 100%; }
+  #tree-view { display: flex; width: 100%; height: 100%; flex-direction: column; }
+
+  /* ── Radar chart ── */
+  #radar-panel {
+    position: absolute;
+    bottom: 20px; left: 20px;
+    background: rgba(26,29,46,.92);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px;
+    backdrop-filter: blur(8px);
+    display: none;
+  }
+  #radar-panel.visible { display: block; }
+  #radar-panel h4 { font-size: 11px; font-weight: 700; color: var(--text-dim); text-transform: uppercase; letter-spacing: .08em; margin-bottom: 10px; }
+
+  .tooltip {
+    position: absolute;
+    pointer-events: none;
+    background: rgba(26,29,46,.96);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 12px;
+    max-width: 200px;
+    line-height: 1.5;
+    display: none;
+    z-index: 100;
+  }
+  .tooltip.visible { display: block; }
+  .tooltip strong { display: block; font-size: 13px; margin-bottom: 2px; }
+
+  /* ── Map grid view ── */
+  #map-grid {
+    display: none;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 16px;
+    padding: 24px;
+    overflow-y: auto;
+    height: 100%;
+  }
+  #map-grid.visible { display: grid; }
+
+  .subject-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    overflow: hidden;
+    cursor: pointer;
+    transition: transform .2s, box-shadow .2s;
+  }
+  .subject-card:hover { transform: translateY(-2px); box-shadow: 0 8px 32px rgba(0,0,0,.4); }
+
+  .subject-card-header {
+    padding: 16px;
+    display: flex; gap: 12px; align-items: center;
+  }
+  .subject-emoji { font-size: 24px; }
+  .subject-card-title { font-size: 14px; font-weight: 700; }
+  .subject-card-count { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+
+  .subject-progress-bar {
+    height: 3px;
+    background: var(--border);
+  }
+  .subject-progress-fill {
+    height: 100%;
+    transition: width .8s;
+  }
+
+  .subject-skills {
+    padding: 12px 16px 16px;
+    display: flex; flex-wrap: wrap; gap: 6px;
+  }
+  .skill-chip {
+    display: flex; align-items: center; gap: 5px;
+    padding: 4px 9px; border-radius: 20px;
+    font-size: 11px;
+    border: 1px solid;
+    cursor: pointer;
+    transition: transform .15s;
+  }
+  .skill-chip:hover { transform: scale(1.04); }
+
+  /* scrollbar */
+  ::-webkit-scrollbar { width: 5px; height: 5px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+  /* Controls */
+  .viz-controls {
+    position: absolute;
+    top: 16px; right: 16px;
+    display: flex; flex-direction: column; gap: 6px;
+    z-index: 10;
+  }
+  .ctrl-btn {
+    width: 32px; height: 32px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer;
+    font-size: 15px;
+    color: var(--text-dim);
+    transition: all .2s;
+    user-select: none;
+  }
+  .ctrl-btn:hover { background: var(--surface2); color: var(--text); }
+
+  /* Search */
+  .search-wrap {
+    position: absolute;
+    top: 16px; left: 16px;
+    z-index: 10;
+  }
+  .search-input {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 7px 14px;
+    font-size: 12px;
+    color: var(--text);
+    outline: none;
+    width: 180px;
+    transition: border-color .2s, width .3s;
+  }
+  .search-input:focus { border-color: var(--accent); width: 220px; }
+  .search-input::placeholder { color: var(--text-muted); }
+</style>
+</head>
+<body>
+
+<!-- ── HEADER ── -->
+<div class="header">
+  <div class="student-avatar">АК</div>
+  <div class="student-info">
+    <h1>Алексей Кузнецов</h1>
+    <p>10-й класс · Физико-математический профиль · Обновлено: 6 апреля 2026</p>
+  </div>
+  <div class="header-stats">
+    <div class="stat-pill"><span class="dot" style="background:var(--m4t)"></span>Освоено: <strong>23</strong></div>
+    <div class="stat-pill"><span class="dot" style="background:var(--m3t)"></span>Уверенно: <strong>18</strong></div>
+    <div class="stat-pill"><span class="dot" style="background:var(--m2t)"></span>В процессе: <strong>14</strong></div>
+    <div class="stat-pill"><span class="dot" style="background:var(--m1t)"></span>Начато: <strong>9</strong></div>
+    <div class="stat-pill"><span class="dot" style="background:var(--m0t)"></span>Не начато: <strong>6</strong></div>
+  </div>
+</div>
+
+<!-- ── PROGRESS ── -->
+<div class="progress-bar-wrap">
+  <span class="progress-label">Общий прогресс освоения</span>
+  <div class="progress-track">
+    <div class="progress-fill" id="overall-progress" style="width:0%"></div>
+  </div>
+  <span class="progress-pct">67%</span>
+</div>
+
+<!-- ── TABS ── -->
+<div class="tabs">
+  <div class="tab active" onclick="switchTab('tree')">Дерево навыков</div>
+  <div class="tab" onclick="switchTab('map')">Карта предметов</div>
+  <div class="tab" onclick="switchTab('radar')">Радар метрик</div>
+</div>
+
+<!-- ── LEGEND ── -->
+<div class="legend">
+  <span style="font-size:11px;color:var(--text-muted);font-weight:700;text-transform:uppercase;letter-spacing:.06em;">Уровень освоения:</span>
+  <div class="legend-item active" onclick="filterMastery(null)" id="filter-all">
+    <span style="font-size:11px">Все</span>
+  </div>
+  <div class="legend-sep"></div>
+  <div class="legend-item" onclick="filterMastery(0)" id="filter-0">
+    <span class="legend-dot" style="background:var(--m0t)"></span>
+    <span class="legend-label">Не начато</span>
+  </div>
+  <div class="legend-item" onclick="filterMastery(1)" id="filter-1">
+    <span class="legend-dot" style="background:var(--m1t)"></span>
+    <span class="legend-label">Знакомство</span>
+  </div>
+  <div class="legend-item" onclick="filterMastery(2)" id="filter-2">
+    <span class="legend-dot" style="background:var(--m2t)"></span>
+    <span class="legend-label">Развитие</span>
+  </div>
+  <div class="legend-item" onclick="filterMastery(3)" id="filter-3">
+    <span class="legend-dot" style="background:var(--m3t)"></span>
+    <span class="legend-label">Уверенность</span>
+  </div>
+  <div class="legend-item" onclick="filterMastery(4)" id="filter-4">
+    <span class="legend-dot" style="background:var(--m4t)"></span>
+    <span class="legend-label">Мастерство</span>
+  </div>
+</div>
+
+<!-- ── MAIN ── -->
+<div class="main">
+  <div id="viz-panel">
+
+    <!-- Tree view -->
+    <div id="tree-view">
+      <div class="search-wrap">
+        <input class="search-input" id="search-box" placeholder="Поиск навыка…" oninput="searchNodes(this.value)">
+      </div>
+      <div class="viz-controls">
+        <div class="ctrl-btn" onclick="zoomIn()" title="Увеличить">+</div>
+        <div class="ctrl-btn" onclick="zoomOut()" title="Уменьшить">−</div>
+        <div class="ctrl-btn" onclick="resetZoom()" title="Сбросить">⌂</div>
+        <div class="ctrl-btn" onclick="expandAll()" title="Раскрыть всё">⊞</div>
+        <div class="ctrl-btn" onclick="collapseAll()" title="Свернуть">⊟</div>
+      </div>
+      <svg id="tree-svg"></svg>
+    </div>
+
+    <!-- Map view -->
+    <div id="map-view">
+      <div id="map-grid"></div>
+    </div>
+
+    <!-- Radar view -->
+    <div id="radar-view" style="display:none;width:100%;height:100%;position:relative;">
+      <svg id="radar-svg" style="width:100%;height:100%"></svg>
+    </div>
+
+    <div class="tooltip" id="tooltip"></div>
+  </div>
+
+  <!-- ── DETAIL PANEL ── -->
+  <div class="detail-panel">
+    <div class="detail-empty" id="detail-empty">
+      <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+        <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+      </svg>
+      <div>Нажмите на<br>узел дерева</div>
+    </div>
+    <div class="detail-content" id="detail-content"></div>
+  </div>
+</div>
+
+<script>
+// ── DATA ──────────────────────────────────────────────────────────────────────
+const MASTERY = [
+  { level: 0, label: 'Не начато',   color: '#3a3f5c', text: '#90a4ae', bg: '#1a1d2e' },
+  { level: 1, label: 'Знакомство',  color: '#1565c0', text: '#64b5f6', bg: '#0d1b3e' },
+  { level: 2, label: 'Развитие',    color: '#f9a825', text: '#fff176', bg: '#2d2200' },
+  { level: 3, label: 'Уверенность', color: '#e65100', text: '#ffb74d', bg: '#2d1200' },
+  { level: 4, label: 'Мастерство',  color: '#2e7d32', text: '#81c784', bg: '#0d2e0f' },
+];
+
+const rawData = {
+  id: 'root',
+  name: 'Программа обучения',
+  emoji: '🎓',
+  children: [
+    {
+      id: 'math', name: 'Математика', emoji: '📐',
+      color: '#7c4dff',
+      description: 'Фундаментальные математические дисциплины',
+      children: [
+        { id: 'arith', name: 'Арифметика', mastery: 4, emoji: '🔢',
+          desc: 'Базовые операции, дроби, проценты, пропорции',
+          activities: ['01 мар: Тест на проценты — 98/100', '15 фев: Контрольная — 45/45'],
+          nextSteps: ['Углублённые задачи с процентами', 'Связь с алгеброй'],
+          skills: [{n:'Дроби',m:4},{n:'Проценты',m:4},{n:'Пропорции',m:4},{n:'Степени',m:3}] },
+        { id: 'algebra', name: 'Алгебра', mastery: 4, emoji: '🔣',
+          desc: 'Уравнения, неравенства, функции и многочлены',
+          activities: ['28 мар: ЕГЭ-тренировка — 87/100', '10 мар: Кв. уравнения — 43/45'],
+          nextSteps: ['Системы уравнений с параметром', 'Подготовка к ЕГЭ задание C'],
+          skills: [{n:'Линейные ур.',m:4},{n:'Квадратные ур.',m:4},{n:'Неравенства',m:3},{n:'Функции',m:3},{n:'Логарифмы',m:2}] },
+        { id: 'geom', name: 'Геометрия', mastery: 3, emoji: '📏',
+          desc: 'Планиметрия, стереометрия, векторы',
+          activities: ['02 апр: Стереометрия — 38/50', '20 мар: Планиметрия — 44/50'],
+          nextSteps: ['Координатный метод в пространстве', 'Практика доказательств'],
+          skills: [{n:'Треугольники',m:4},{n:'Окружности',m:3},{n:'Многоугольники',m:3},{n:'Стереометрия',m:2},{n:'Векторы',m:2}] },
+        { id: 'trig', name: 'Тригонометрия', mastery: 2, emoji: '📈',
+          desc: 'Тригонометрические функции, формулы, уравнения',
+          activities: ['05 апр: Тест по формулам — 71/100', '25 мар: Введение — 80/100'],
+          nextSteps: ['Формулы сложения и двойного угла', 'Тригонометрические уравнения'],
+          skills: [{n:'Sin/Cos/Tan',m:3},{n:'Формулы',m:2},{n:'Уравнения',m:1},{n:'Графики',m:2}] },
+        { id: 'stat', name: 'Статистика', mastery: 3, emoji: '📊',
+          desc: 'Вероятность, комбинаторика, статистические методы',
+          activities: ['01 апр: Задачи ЕГЭ — 85/100', '18 мар: Теорвер — 90/100'],
+          nextSteps: ['Нормальное распределение', 'Задачи части 2'],
+          skills: [{n:'Вероятность',m:4},{n:'Комбинаторика',m:3},{n:'Ст. ошибка',m:2}] },
+      ]
+    },
+    {
+      id: 'physics', name: 'Физика', emoji: '⚛️',
+      color: '#00bcd4',
+      description: 'Классическая и современная физика',
+      children: [
+        { id: 'mech', name: 'Механика', mastery: 4, emoji: '⚙️',
+          desc: 'Кинематика, динамика, законы Ньютона, энергия',
+          activities: ['04 апр: ЕГЭ-тренировка — 89/100', '22 мар: Энергия — 48/50'],
+          nextSteps: ['Вращательное движение', 'Задачи олимпиадного уровня'],
+          skills: [{n:'Кинематика',m:4},{n:'Динамика',m:4},{n:'Энергия',m:4},{n:'Импульс',m:3}] },
+        { id: 'thermo', name: 'Термодинамика', mastery: 3, emoji: '🌡️',
+          desc: 'МКТ, газовые законы, термодинамические циклы',
+          activities: ['31 мар: Газовые законы — 80/100', '15 мар: МКТ — 43/50'],
+          nextSteps: ['Цикл Карно', 'Задачи на смешанные газы'],
+          skills: [{n:'МКТ',m:4},{n:'Газ. законы',m:3},{n:'1-й закон',m:3},{n:'КПД',m:2}] },
+        { id: 'electro', name: 'Электричество', mastery: 3, emoji: '⚡',
+          desc: 'Электростатика, постоянный ток, цепи',
+          activities: ['03 апр: Цепи — 76/100', '25 мар: Закон Ома — 41/50'],
+          nextSteps: ['Переменный ток', 'Законы Кирхгофа'],
+          skills: [{n:'Электростатика',m:3},{n:'Закон Ома',m:4},{n:'Цепи',m:3},{n:'Перем. ток',m:1}] },
+        { id: 'optics', name: 'Оптика', mastery: 2, emoji: '🔬',
+          desc: 'Геометрическая и волновая оптика',
+          activities: ['02 апр: Линзы — 65/100', '20 мар: Отражение — 80/100'],
+          nextSteps: ['Дифракция и интерференция', 'Задачи на оптические приборы'],
+          skills: [{n:'Отражение',m:3},{n:'Преломление',m:2},{n:'Линзы',m:2},{n:'Волновая',m:1}] },
+        { id: 'quantum', name: 'Квантовая физика', mastery: 1, emoji: '🔭',
+          desc: 'Фотоэффект, атомное ядро, радиоактивность',
+          activities: ['04 апр: Введение — 70/100'],
+          nextSteps: ['Фотоэффект', 'Строение ядра', 'Радиоактивность'],
+          skills: [{n:'Фотоэффект',m:2},{n:'Строение ядра',m:1},{n:'Радиоакт.',m:1}] },
+      ]
+    },
+    {
+      id: 'cs', name: 'Информатика', emoji: '💻',
+      color: '#4caf50',
+      description: 'Алгоритмы, программирование, структуры данных',
+      children: [
+        { id: 'algo', name: 'Алгоритмы', mastery: 4, emoji: '🔄',
+          desc: 'Базовые алгоритмы, сортировка, поиск, сложность',
+          activities: ['05 апр: Олимпиада — 3 место', '28 мар: Сортировки — 100/100'],
+          nextSteps: ['Жадные алгоритмы', 'Динамическое программирование'],
+          skills: [{n:'Сортировка',m:4},{n:'Поиск',m:4},{n:'Рекурсия',m:4},{n:'Сложность O(n)',m:3}] },
+        { id: 'prog', name: 'Программирование', mastery: 4, emoji: '📝',
+          desc: 'Python, основы C++, структуры данных',
+          activities: ['04 апр: Проект — A+', '15 мар: Python задачи — 95/100'],
+          nextSteps: ['ООП паттерны', 'STL в C++'],
+          skills: [{n:'Python',m:4},{n:'C++ basics',m:3},{n:'ООП',m:3},{n:'Файлы/IO',m:4}] },
+        { id: 'struct', name: 'Структуры данных', mastery: 3, emoji: '🗂️',
+          desc: 'Массивы, списки, деревья, графы',
+          activities: ['03 апр: Деревья — 88/100', '20 мар: Списки — 96/100'],
+          nextSteps: ['Бинарные деревья поиска', 'Хэш-таблицы'],
+          skills: [{n:'Массивы',m:4},{n:'Стек/Очередь',m:4},{n:'Деревья',m:3},{n:'Графы',m:2}] },
+        { id: 'db', name: 'Базы данных', mastery: 2, emoji: '🗄️',
+          desc: 'Реляционные БД, SQL, нормализация',
+          activities: ['30 мар: SQL basics — 78/100'],
+          nextSteps: ['JOIN операции', 'Нормализация до 3НФ'],
+          skills: [{n:'SELECT',m:3},{n:'JOIN',m:1},{n:'DDL',m:2},{n:'Индексы',m:1}] },
+        { id: 'net', name: 'Сети и безопасность', mastery: 1, emoji: '🌐',
+          desc: 'Сетевые протоколы, TCP/IP, основы криптографии',
+          activities: ['01 апр: Введение в сети — 72/100'],
+          nextSteps: ['Модель OSI', 'HTTP/HTTPS', 'Основы шифрования'],
+          skills: [{n:'OSI модель',m:2},{n:'TCP/IP',m:1},{n:'HTTP',m:1},{n:'Крипто',m:0}] },
+      ]
+    },
+    {
+      id: 'lang', name: 'Русский язык', emoji: '📚',
+      color: '#f06292',
+      description: 'Грамматика, орфография, сочинение, ЕГЭ',
+      children: [
+        { id: 'grammar', name: 'Грамматика', mastery: 3, emoji: '📖',
+          desc: 'Морфология, синтаксис, пунктуация',
+          activities: ['04 апр: Пунктуация — 82/100', '22 мар: Синтаксис — 88/100'],
+          nextSteps: ['Сложноподчинённые предложения', 'Деепричастные обороты'],
+          skills: [{n:'Морфология',m:4},{n:'Синтаксис',m:3},{n:'Пунктуация',m:3},{n:'Орфография',m:3}] },
+        { id: 'essay', name: 'Сочинение', mastery: 3, emoji: '✍️',
+          desc: 'Аргументация, структура текста, критерии ЕГЭ',
+          activities: ['03 апр: Итоговое сочинение — зачёт', '25 мар: Практика — 18/25'],
+          nextSteps: ['Расширение аргументной базы', 'Работа над выводами'],
+          skills: [{n:'Структура',m:4},{n:'Аргументация',m:3},{n:'Вступление',m:3},{n:'Вывод',m:2}] },
+        { id: 'vocab', name: 'Лексика', mastery: 2, emoji: '🔤',
+          desc: 'Богатство словаря, фразеологизмы, нормы речи',
+          activities: ['28 мар: Тест — 76/100', '15 мар: Фразеологизмы — 80/100'],
+          nextSteps: ['Синонимический ряд', 'Паронимы ЕГЭ'],
+          skills: [{n:'Синонимы',m:3},{n:'Паронимы',m:2},{n:'Фразеологизмы',m:2},{n:'Нормы речи',m:2}] },
+      ]
+    },
+    {
+      id: 'english', name: 'Английский', emoji: '🌍',
+      color: '#ff7043',
+      description: 'Чтение, письмо, говорение, грамматика',
+      children: [
+        { id: 'eng-gram', name: 'Грамматика', mastery: 4, emoji: '📋',
+          desc: 'Времена, модальные глаголы, условные предложения',
+          activities: ['05 апр: Use of English — 92/100', '28 мар: Conditionals — 48/50'],
+          nextSteps: ['Inversions', 'Advanced Tenses'],
+          skills: [{n:'Tenses',m:4},{n:'Modal verbs',m:4},{n:'Conditionals',m:4},{n:'Passive',m:3}] },
+        { id: 'eng-read', name: 'Чтение', mastery: 4, emoji: '👁️',
+          desc: 'Scanning, skimming, критическое чтение',
+          activities: ['04 апр: Reading test — 38/40', '20 мар: Practice — 37/40'],
+          nextSteps: ['Академическое чтение', 'Задание на соответствие'],
+          skills: [{n:'Scanning',m:4},{n:'Inference',m:4},{n:'Vocab in context',m:3}] },
+        { id: 'eng-write', name: 'Письмо', mastery: 3, emoji: '✉️',
+          desc: 'Эссе, письма, официальные документы',
+          activities: ['03 апр: Essay — 20/25', '19 мар: Letter — 23/25'],
+          nextSteps: ['Discourse markers', 'Formal register'],
+          skills: [{n:'Essay',m:3},{n:'Letter',m:4},{n:'Report',m:2},{n:'Coherence',m:3}] },
+        { id: 'eng-speak', name: 'Говорение', mastery: 2, emoji: '🗣️',
+          desc: 'Монолог, диалог, устный ЕГЭ',
+          activities: ['01 апр: Mock speaking — 14/20'],
+          nextSteps: ['Улучшение беглости', 'Расширение активного словаря'],
+          skills: [{n:'Монолог',m:2},{n:'Диалог',m:3},{n:'Произношение',m:2},{n:'Беглость',m:1}] },
+      ]
+    },
+  ]
+};
+
+// ── UTILS ─────────────────────────────────────────────────────────────────────
+function getMastery(m) { return MASTERY[m || 0]; }
+function masteryColor(m) { return getMastery(m).color; }
+function masteryText(m) { return getMastery(m).text; }
+function masteryLabel(m) { return getMastery(m).label; }
+
+function subjectColor(node) {
+  let n = node;
+  while (n.parent && n.parent.data.id !== 'root') n = n.parent;
+  return n.data.color || '#7c4dff';
+}
+
+// ── STATE ─────────────────────────────────────────────────────────────────────
+let currentFilter = null;
+let currentTab = 'tree';
+let svgEl, gEl, zoomBehavior;
+let radarInitialized = false;
+
+// ── OVERALL PROGRESS ──────────────────────────────────────────────────────────
+window.addEventListener('DOMContentLoaded', () => {
+  setTimeout(() => {
+    document.getElementById('overall-progress').style.width = '67%';
+  }, 300);
+  initTree();
+  buildMapGrid();
+  switchTab('tree');
+});
+
+// ── TAB SWITCHING ─────────────────────────────────────────────────────────────
+function switchTab(tab) {
+  currentTab = tab;
+  document.querySelectorAll('.tab').forEach((t, i) => {
+    t.classList.toggle('active', ['tree','map','radar'][i] === tab);
+  });
+  document.getElementById('tree-view').style.display = tab === 'tree' ? 'flex' : 'none';
+  document.getElementById('map-view').style.display = tab === 'map' ? 'block' : 'none';
+  document.getElementById('radar-view').style.display = tab === 'radar' ? 'block' : 'none';
+  document.getElementById('map-grid').classList.toggle('visible', tab === 'map');
+
+  if (tab === 'radar' && !radarInitialized) {
+    radarInitialized = true;
+    initRadar();
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TREE VIEW
+// ─────────────────────────────────────────────────────────────────────────────
+function initTree() {
+  const svg = d3.select('#tree-svg');
+  svgEl = svg;
+  const w = document.getElementById('tree-view').clientWidth || 900;
+  const h = document.getElementById('tree-view').clientHeight || 600;
+
+  svg.attr('width', w).attr('height', h);
+
+  zoomBehavior = d3.zoom()
+    .scaleExtent([0.2, 4])
+    .on('zoom', (e) => gEl.attr('transform', e.transform));
+
+  svg.call(zoomBehavior);
+
+  gEl = svg.append('g');
+
+  // Build hierarchy
+  const root = d3.hierarchy(rawData);
+
+  // Collapse all children initially except top level
+  root.children.forEach(d => {
+    if (d.children) d.children.forEach(c => collapse(c));
+  });
+
+  update(root);
+
+  // center
+  const tx = w / 2;
+  const ty = h / 2;
+  svg.call(zoomBehavior.transform, d3.zoomIdentity.translate(tx, ty).scale(0.75));
+}
+
+let i = 0;
+function update(source) {
+  const treeLayout = d3.tree().nodeSize([56, 200]);
+  const root = d3.hierarchy(rawData);
+
+  // Re-apply collapsed state
+  function applyState(n, src) {
+    if (!src._children && !src.children) return;
+    if (src._children) {
+      const match = n.children ? n.children.find(c => c.data.id === src.data.id) : null;
+      // carry
+    }
+  }
+
+  // Simpler: keep a separate collapsed set
+  treeLayout(source);
+
+  const duration = 400;
+  const tooltip = document.getElementById('tooltip');
+
+  // Links
+  const link = gEl.selectAll('path.link')
+    .data(source.links(), d => d.target.data.id);
+
+  const linkEnter = link.enter().append('path')
+    .attr('class', 'link')
+    .attr('d', d => {
+      const o = { x: source.x0 || 0, y: source.y0 || 0 };
+      return diagonal({ source: o, target: o });
+    })
+    .style('opacity', 0);
+
+  link.merge(linkEnter)
+    .transition().duration(duration)
+    .attr('d', diagonal)
+    .style('opacity', d => {
+      if (currentFilter !== null && d.target.data.mastery !== undefined) {
+        return d.target.data.mastery === currentFilter ? 1 : 0.1;
+      }
+      return 0.6;
+    })
+    .attr('stroke', d => {
+      const col = d.source.data.color || (d.source.parent ? d.source.parent.data.color : '#2e3250');
+      return col || '#2e3250';
+    });
+
+  link.exit().transition().duration(duration)
+    .attr('d', d => { const o = {x: source.x, y: source.y}; return diagonal({source:o,target:o}); })
+    .style('opacity', 0).remove();
+
+  // Nodes
+  const node = gEl.selectAll('g.tree-node')
+    .data(source.descendants(), d => d.data.id || (d.id = ++i));
+
+  const nodeEnter = node.enter().append('g')
+    .attr('class', 'tree-node')
+    .attr('transform', d => `translate(${source.y0 || 0},${source.x0 || 0})`)
+    .style('opacity', 0)
+    .on('click', (e, d) => {
+      if (d.data.id === 'root') return;
+      if (d.children) { d._children = d.children; d.children = null; }
+      else if (d._children) { d.children = d._children; d._children = null; }
+      else { showDetail(d.data); return; }
+      update(source);
+      showDetail(d.data);
+    })
+    .on('mouseover', (e, d) => {
+      if (!d.data.mastery && d.data.mastery !== 0) return;
+      tooltip.innerHTML = `<strong>${d.data.emoji || ''} ${d.data.name}</strong>${masteryLabel(d.data.mastery)} · ${d.data.desc || ''}`;
+      tooltip.classList.add('visible');
+    })
+    .on('mousemove', (e) => {
+      tooltip.style.left = (e.offsetX + 14) + 'px';
+      tooltip.style.top = (e.offsetY - 10) + 'px';
+    })
+    .on('mouseout', () => tooltip.classList.remove('visible'));
+
+  // Circle
+  nodeEnter.append('circle')
+    .attr('r', d => {
+      if (d.data.id === 'root') return 22;
+      if (!d.parent || d.parent.data.id === 'root') return 18;
+      return 12;
+    })
+    .attr('fill', d => {
+      if (d.data.id === 'root') return '#7c4dff';
+      if (!d.parent || d.parent.data.id === 'root') return d.data.color || '#7c4dff';
+      return masteryColor(d.data.mastery);
+    })
+    .attr('stroke', d => {
+      if (d.data.id === 'root') return '#a78bfa';
+      if (!d.parent || d.parent.data.id === 'root') return d.data.color || '#7c4dff';
+      return masteryText(d.data.mastery);
+    })
+    .attr('stroke-width', 2);
+
+  // Emoji / expand indicator
+  nodeEnter.append('text')
+    .attr('dy', '0.35em')
+    .attr('text-anchor', 'middle')
+    .attr('font-size', d => {
+      if (d.data.id === 'root') return '13px';
+      if (!d.parent || d.parent.data.id === 'root') return '12px';
+      return '9px';
+    })
+    .text(d => {
+      if (d.data.id === 'root') return '🎓';
+      if (!d.parent || d.parent.data.id === 'root') return d.data.emoji || '';
+      return d.data.emoji || '';
+    });
+
+  // Label
+  nodeEnter.append('text')
+    .attr('class', 'node-label')
+    .attr('dy', '0.35em')
+    .attr('text-anchor', d => (!d.parent || d.parent.data.id === 'root') ? 'middle' : 'start')
+    .attr('x', d => {
+      if (d.data.id === 'root') return 0;
+      if (!d.parent || d.parent.data.id === 'root') return 0;
+      return 16;
+    })
+    .attr('y', d => {
+      if (!d.parent || d.parent.data.id === 'root') return 26;
+      return 0;
+    })
+    .text(d => d.data.name)
+    .attr('fill', d => {
+      if (d.data.id === 'root') return '#e8eaf6';
+      if (!d.parent || d.parent.data.id === 'root') return '#e8eaf6';
+      return masteryText(d.data.mastery);
+    })
+    .attr('font-size', d => {
+      if (d.data.id === 'root') return '0px';
+      if (!d.parent || d.parent.data.id === 'root') return '11px';
+      return '11px';
+    })
+    .attr('font-weight', d => (!d.parent || d.parent.data.id === 'root') ? 700 : 500);
+
+  const nodeUpdate = node.merge(nodeEnter);
+
+  nodeUpdate.transition().duration(duration)
+    .attr('transform', d => `translate(${d.y},${d.x})`)
+    .style('opacity', d => {
+      if (currentFilter !== null && d.data.mastery !== undefined) {
+        return d.data.mastery === currentFilter ? 1 : 0.2;
+      }
+      return 1;
+    });
+
+  node.exit().transition().duration(duration)
+    .attr('transform', d => `translate(${source.y},${source.x})`)
+    .style('opacity', 0).remove();
+
+  source.descendants().forEach(d => { d.x0 = d.x; d.y0 = d.y; });
+}
+
+function diagonal(d) {
+  return `M${d.source.y},${d.source.x}
+    C${(d.source.y + d.target.y) / 2},${d.source.x}
+     ${(d.source.y + d.target.y) / 2},${d.target.x}
+     ${d.target.y},${d.target.x}`;
+}
+
+function collapse(d) {
+  if (d.children) { d._children = d.children; d._children.forEach(collapse); d.children = null; }
+}
+function expand(d) {
+  if (d._children) { d.children = d._children; d.children.forEach(expand); d._children = null; }
+}
+
+function expandAll() {
+  const root = d3.hierarchy(rawData);
+  // rebuild
+  gEl.selectAll('*').remove();
+  initTree();
+}
+
+function collapseAll() {
+  gEl.selectAll('*').remove();
+  initTree();
+}
+
+function zoomIn() { svgEl.transition().call(zoomBehavior.scaleBy, 1.4); }
+function zoomOut() { svgEl.transition().call(zoomBehavior.scaleBy, 0.7); }
+function resetZoom() {
+  const w = document.getElementById('tree-view').clientWidth;
+  const h = document.getElementById('tree-view').clientHeight;
+  svgEl.transition().call(zoomBehavior.transform, d3.zoomIdentity.translate(w/2, h/2).scale(0.75));
+}
+
+function searchNodes(q) {
+  q = q.toLowerCase().trim();
+  gEl.selectAll('g.tree-node').style('opacity', d => {
+    if (!q) return 1;
+    return d.data.name.toLowerCase().includes(q) ? 1 : 0.1;
+  });
+}
+
+function filterMastery(level) {
+  currentFilter = level;
+  document.querySelectorAll('.legend-item').forEach(el => el.classList.remove('active'));
+  document.getElementById(level === null ? 'filter-all' : `filter-${level}`).classList.add('active');
+
+  gEl.selectAll('g.tree-node').style('opacity', d => {
+    if (level === null) return 1;
+    if (d.data.mastery === undefined) return 0.5;
+    return d.data.mastery === level ? 1 : 0.1;
+  });
+  gEl.selectAll('path.link').style('opacity', d => {
+    if (level === null) return 0.6;
+    if (d.target.data.mastery === undefined) return 0.2;
+    return d.target.data.mastery === level ? 0.9 : 0.05;
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DETAIL PANEL
+// ─────────────────────────────────────────────────────────────────────────────
+function showDetail(data) {
+  if (!data.mastery && data.mastery !== 0) {
+    document.getElementById('detail-empty').style.display = 'flex';
+    document.getElementById('detail-content').classList.remove('visible');
+    return;
+  }
+  document.getElementById('detail-empty').style.display = 'none';
+  const m = getMastery(data.mastery);
+  const pct = data.mastery * 25;
+
+  const skills = (data.skills || []).map(s =>
+    `<span class="skill-chip" style="background:${getMastery(s.m).bg};border-color:${getMastery(s.m).color};color:${getMastery(s.m).text}">
+      <span class="dot" style="background:${getMastery(s.m).color}"></span>${s.n}
+    </span>`
+  ).join('');
+
+  const acts = (data.activities || []).map(a => {
+    const parts = a.split(': ');
+    return `<div class="activity-item"><span class="activity-date">${parts[0]}</span><span class="activity-text">${parts[1] || ''}</span></div>`;
+  }).join('');
+
+  const steps = (data.nextSteps || []).map(s =>
+    `<div class="next-step"><span class="next-step-icon">→</span>${s}</div>`
+  ).join('');
+
+  document.getElementById('detail-content').innerHTML = `
+    <div class="detail-header">
+      <div class="detail-icon" style="background:${m.bg};border:1px solid ${m.color}">${data.emoji || '📌'}</div>
+      <div>
+        <div class="detail-title">${data.name}</div>
+        <div class="detail-subject">${data.desc || ''}</div>
+      </div>
+    </div>
+    <div class="mastery-badge" style="background:${m.bg};border:1px solid ${m.color};color:${m.text}">
+      <span style="width:8px;height:8px;border-radius:50%;background:${m.color};display:inline-block"></span>
+      Уровень ${data.mastery}: ${m.label}
+    </div>
+    <div class="mastery-bar-wrap">
+      <div class="mastery-bar-label"><span>Прогресс освоения</span><span style="color:${m.text}">${pct}%</span></div>
+      <div class="mastery-bar-track">
+        <div class="mastery-bar-fill" style="width:${pct}%;background:linear-gradient(90deg,${m.color},${m.text})"></div>
+      </div>
+    </div>
+    ${data.skills?.length ? `<div class="detail-section">
+      <div class="detail-section-title">Конкретные навыки</div>
+      <div>${skills}</div>
+    </div>` : ''}
+    ${data.activities?.length ? `<div class="detail-section">
+      <div class="detail-section-title">Последние активности</div>
+      ${acts}
+    </div>` : ''}
+    ${data.nextSteps?.length ? `<div class="detail-section">
+      <div class="detail-section-title">Следующие шаги</div>
+      <div class="next-steps">${steps}</div>
+    </div>` : ''}
+  `;
+  document.getElementById('detail-content').classList.add('visible');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MAP GRID VIEW
+// ─────────────────────────────────────────────────────────────────────────────
+function buildMapGrid() {
+  const grid = document.getElementById('map-grid');
+
+  rawData.children.forEach(subject => {
+    const leaves = subject.children || [];
+    const avgMastery = leaves.length
+      ? leaves.reduce((s, c) => s + (c.mastery || 0), 0) / leaves.length
+      : 0;
+    const pct = avgMastery * 25;
+
+    const chips = leaves.map(skill => {
+      const m = getMastery(skill.mastery);
+      return `<span class="skill-chip" style="background:${m.bg};border-color:${m.color};color:${m.text}" onclick="showDetail(${JSON.stringify(skill).replace(/"/g,'&quot;')})">
+        <span class="dot" style="background:${m.color}"></span>${skill.name}
+      </span>`;
+    }).join('');
+
+    const card = document.createElement('div');
+    card.className = 'subject-card';
+    card.innerHTML = `
+      <div class="subject-card-header" style="border-top:3px solid ${subject.color}">
+        <span class="subject-emoji">${subject.emoji}</span>
+        <div>
+          <div class="subject-card-title">${subject.name}</div>
+          <div class="subject-card-count">${leaves.length} тем · Ср. ${avgMastery.toFixed(1)}/4</div>
+        </div>
+      </div>
+      <div class="subject-progress-bar">
+        <div class="subject-progress-fill" style="width:${pct}%;background:${subject.color}"></div>
+      </div>
+      <div class="subject-skills">${chips}</div>
+    `;
+    grid.appendChild(card);
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// RADAR CHART
+// ─────────────────────────────────────────────────────────────────────────────
+function initRadar() {
+  const el = document.getElementById('radar-svg');
+  const W = el.clientWidth || 700;
+  const H = el.clientHeight || 500;
+  const cx = W / 2, cy = H / 2;
+  const R = Math.min(W, H) * 0.38;
+
+  const subjects = rawData.children.map(s => {
+    const leaves = s.children || [];
+    const avg = leaves.length ? leaves.reduce((a, c) => a + (c.mastery || 0), 0) / leaves.length : 0;
+    return { name: s.name, emoji: s.emoji, value: avg / 4, color: s.color, mastery: avg };
+  });
+
+  const N = subjects.length;
+  const svg = d3.select('#radar-svg');
+
+  // background circles
+  [0.25, 0.5, 0.75, 1].forEach(r => {
+    svg.append('circle')
+      .attr('cx', cx).attr('cy', cy)
+      .attr('r', R * r)
+      .attr('fill', 'none')
+      .attr('stroke', '#2e3250')
+      .attr('stroke-width', 1)
+      .attr('stroke-dasharray', r === 1 ? 'none' : '3,3');
+  });
+
+  // Level labels
+  ['25%', '50%', '75%', '100%'].forEach((lbl, idx) => {
+    svg.append('text')
+      .attr('x', cx + 4)
+      .attr('y', cy - R * (idx + 1) * 0.25 - 4)
+      .attr('fill', '#4a5080')
+      .attr('font-size', 10)
+      .text(lbl);
+  });
+
+  // Axes
+  subjects.forEach((s, i) => {
+    const angle = (i / N) * 2 * Math.PI - Math.PI / 2;
+    const x2 = cx + R * Math.cos(angle);
+    const y2 = cy + R * Math.sin(angle);
+    svg.append('line')
+      .attr('x1', cx).attr('y1', cy)
+      .attr('x2', x2).attr('y2', y2)
+      .attr('stroke', '#2e3250')
+      .attr('stroke-width', 1);
+
+    // Labels
+    const lx = cx + (R + 28) * Math.cos(angle);
+    const ly = cy + (R + 28) * Math.sin(angle);
+    svg.append('text')
+      .attr('x', lx).attr('y', ly)
+      .attr('text-anchor', 'middle')
+      .attr('dominant-baseline', 'middle')
+      .attr('fill', '#7986cb')
+      .attr('font-size', 13)
+      .text(s.emoji);
+    svg.append('text')
+      .attr('x', lx).attr('y', ly + 16)
+      .attr('text-anchor', 'middle')
+      .attr('fill', '#c5cae9')
+      .attr('font-size', 11)
+      .attr('font-weight', 600)
+      .text(s.name);
+    svg.append('text')
+      .attr('x', lx).attr('y', ly + 28)
+      .attr('text-anchor', 'middle')
+      .attr('fill', s.color)
+      .attr('font-size', 10)
+      .text(`${s.mastery.toFixed(1)}/4`);
+  });
+
+  // Polygon
+  const points = subjects.map((s, i) => {
+    const angle = (i / N) * 2 * Math.PI - Math.PI / 2;
+    return [cx + R * s.value * Math.cos(angle), cy + R * s.value * Math.sin(angle)];
+  });
+
+  // Gradient fill
+  const defs = svg.append('defs');
+  const grad = defs.append('radialGradient').attr('id', 'radar-grad');
+  grad.append('stop').attr('offset', '0%').attr('stop-color', '#7c4dff').attr('stop-opacity', 0.5);
+  grad.append('stop').attr('offset', '100%').attr('stop-color', '#00e5ff').attr('stop-opacity', 0.1);
+
+  svg.append('polygon')
+    .attr('points', points.map(p => p.join(',')).join(' '))
+    .attr('fill', 'url(#radar-grad)')
+    .attr('stroke', '#7c4dff')
+    .attr('stroke-width', 2)
+    .attr('opacity', 0)
+    .transition().duration(800)
+    .attr('opacity', 1);
+
+  // Dots
+  points.forEach((p, i) => {
+    svg.append('circle')
+      .attr('cx', p[0]).attr('cy', p[1]).attr('r', 0)
+      .attr('fill', subjects[i].color)
+      .attr('stroke', '#fff').attr('stroke-width', 1.5)
+      .transition().delay(600 + i * 80).duration(300)
+      .attr('r', 6);
+  });
+
+  // Title
+  svg.append('text')
+    .attr('x', cx).attr('y', 32)
+    .attr('text-anchor', 'middle')
+    .attr('fill', '#e8eaf6')
+    .attr('font-size', 16)
+    .attr('font-weight', 700)
+    .text('Радар метрик успеваемости');
+
+  svg.append('text')
+    .attr('x', cx).attr('y', 50)
+    .attr('text-anchor', 'middle')
+    .attr('fill', '#7986cb')
+    .attr('font-size', 12)
+    .text('Средний уровень освоения по предметам (шкала 0–4)');
+
+  // Legend boxes
+  const legendX = 40, legendY = H - 100;
+  svg.append('text')
+    .attr('x', legendX).attr('y', legendY - 12)
+    .attr('fill', '#4a5080')
+    .attr('font-size', 10)
+    .attr('font-weight', 700)
+    .attr('text-transform', 'uppercase')
+    .text('УРОВНИ ОСВОЕНИЯ');
+
+  MASTERY.forEach((m, i) => {
+    const bx = legendX + i * 110;
+    svg.append('rect')
+      .attr('x', bx).attr('y', legendY)
+      .attr('width', 10).attr('height', 10)
+      .attr('rx', 3).attr('fill', m.color);
+    svg.append('text')
+      .attr('x', bx + 14).attr('y', legendY + 8)
+      .attr('fill', m.text).attr('font-size', 10)
+      .text(`${m.level}: ${m.label}`);
+  });
+
+  // Bar chart below
+  const barY = H - 200;
+  const barW = Math.min(W - 120, 600);
+  const bx0 = (W - barW) / 2;
+  const barH = 100;
+
+  svg.append('text')
+    .attr('x', W/2).attr('y', barY - 20)
+    .attr('text-anchor', 'middle')
+    .attr('fill', '#7986cb')
+    .attr('font-size', 11)
+    .attr('font-weight', 700)
+    .text('РАСПРЕДЕЛЕНИЕ ОЦЕНОК ПО ТЕМАМ');
+
+  const counts = [6, 9, 14, 18, 23];
+  const total = counts.reduce((a,b)=>a+b,0);
+  const maxC = Math.max(...counts);
+  const bw = barW / 5 - 8;
+
+  counts.forEach((c, i) => {
+    const bh = (c / maxC) * barH;
+    const bx = bx0 + i * (bw + 8);
+    const by = barY + barH - bh;
+    const m = MASTERY[i];
+
+    svg.append('rect')
+      .attr('x', bx).attr('y', barY + barH)
+      .attr('width', bw).attr('height', 0)
+      .attr('rx', 4)
+      .attr('fill', m.color)
+      .transition().delay(500 + i * 100).duration(600)
+      .attr('y', by).attr('height', bh);
+
+    svg.append('text')
+      .attr('x', bx + bw/2).attr('y', by - 5)
+      .attr('text-anchor', 'middle')
+      .attr('fill', m.text)
+      .attr('font-size', 13)
+      .attr('font-weight', 700)
+      .text(c);
+
+    svg.append('text')
+      .attr('x', bx + bw/2).attr('y', barY + barH + 14)
+      .attr('text-anchor', 'middle')
+      .attr('fill', '#7986cb')
+      .attr('font-size', 10)
+      .text(m.label);
+  });
+}
+</script>
+</body>
+</html>
